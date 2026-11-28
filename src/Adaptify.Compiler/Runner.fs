@@ -363,7 +363,9 @@ module Adaptify =
                             // normally this would be bad, handled in next if. we report this happened.
                             log.info Range.range0 "[Adaptify]   the output %s for file %s was not found in output during a design time build. this should not happen, as the build should have generated this one. maybe design time and compile time project infos do not match" outputFile file
 
-                        if noGeneration && outputExists && hashEquals then // no matter what, if output file does not exist, create it - non-existing files should not be returned
+                        // a build takes a file from the cache only while neither the project nor a model file before it changed
+                        let upToDate = designTime || not (projectChanged || changed)
+                        if noGeneration && outputExists && hashEquals && upToDate then // no matter what, if output file does not exist, create it - non-existing files should not be returned
                             newFiles.Add file
                             newHashes <- Map.add file (Map.find file oldHashes) newHashes
                             let generated = getOutputFile file

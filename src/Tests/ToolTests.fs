@@ -142,9 +142,9 @@ module ToolTests =
     module private Build =
 
         /// Builds the project, with the Adaptify.MSBuild built here, and returns the build's output lines.
-        let run (projectPath: string) =
+        let run (args: string) (projectPath: string) =
             Path.GetDirectoryName projectPath |> Directory.lock (fun () ->
-                Process.run false None "dotnet" $"build \"{projectPath}\" -c {config} -v:n -nr:false"
+                Process.run false None "dotnet" $"build \"{projectPath}\" -c {config} -v:n -nr:false {args}"
             )
 
         let generates (output: seq<string>) =
@@ -156,21 +156,43 @@ module ToolTests =
         | 9 -> net9Proj
         | _ -> net10Proj
 
+    let private libraryProj =
+        Path.Combine(__SOURCE_DIRECTORY__, "..", "Examples", "Library", "Library.fsproj")
+
     let private intermediate (file: string) =
         Path.Combine(Path.GetDirectoryName currentProj, "obj", config, $"net{netRuntime}.0", file)
 
     [<Test>]
     let ``[Adaptify.MSBuild] A file taken from the cache stays in the cache``() =
-        Build.run currentProj |> ignore
+        Build.run "" currentProj |> ignore
         Assert.That(intermediate "Model.g.fs", Does.Exist)
-        Build.run currentProj |> Build.generates |> should be False
-        Build.run currentProj |> Build.generates |> should be False
+        Build.run "" currentProj |> Build.generates |> should be False
+        Build.run "" currentProj |> Build.generates |> should be False
 
     [<Test>]
     let ``[Adaptify.MSBuild] An unchanged output is not written again``() =
-        Build.run currentProj |> ignore
+        Build.run "" currentProj |> ignore
         let output = intermediate "Model.g.fs"
         let written = File.GetLastWriteTimeUtc output
         File.Delete(intermediate ".adaptifycache") // so the next build generates every file again
-        Build.run currentProj |> Build.generates |> should be True
+        Build.run "" currentProj |> Build.generates |> should be True
         File.GetLastWriteTimeUtc output |> should equal written
+
+    [<Test>]
+    let ``[Adaptify.MSBuild] A changed project generates its files again``() =
+        Build.run "" currentProj |> ignore
+        Build.run "-p:DefineConstants=ADAPTIFY_TEST" currentProj |> Build.generates |> should be True
+
+    [<Test>]
+    let ``[Adaptify.MSBuild] A changed model file generates the model files after it again``() =
+        // Library.fs and Model2.fs define model types, in that order
+        let first = Path.Combine(Path.GetDirectoryName libraryProj, "Library.fs")
+        let original = File.ReadAllBytes first
+        Build.run "" libraryProj |> ignore
+        try
+            File.AppendAllText(first, "\n// changed by a test\n")
+            Build.run "" libraryProj
+            |> Seq.exists (fun line -> line.Contains "[Adaptify]   gen " && line.Contains "Model2.g.fs")
+            |> should be True
+        finally
+            File.WriteAllBytes(first, original)
