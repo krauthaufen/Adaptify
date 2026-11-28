@@ -365,6 +365,7 @@ module Adaptify =
 
                         if noGeneration && outputExists && hashEquals then // no matter what, if output file does not exist, create it - non-existing files should not be returned
                             newFiles.Add file
+                            newHashes <- Map.add file (Map.find file oldHashes) newHashes
                             let generated = getOutputFile file
                             if mayDefineModelTypes then
                                 newFiles.Add generated
@@ -544,9 +545,12 @@ module Adaptify =
                                         let content = TypeDefinition.toFile log defs
                                         let result = sprintf "//%s\r\n//%s\r\n" fileHash (hash content) + content
 
-                                        File.WriteAllText(outputFile, result)
+                                        // an unchanged file keeps its time, so the build does not compile it again
+                                        let unchanged = File.Exists outputFile && File.ReadAllText outputFile = result
+                                        if not unchanged then
+                                            File.WriteAllText(outputFile, result)
                                         newFiles.Add outputFile
-                                        log.info Range.range0 "[Adaptify]   gen  %s" (relativePath outputFile)
+                                        log.info Range.range0 "[Adaptify]   gen  %s%s" (relativePath outputFile) (if unchanged then " (unchanged)" else "")
 
                                 | FSharpCheckFileAnswer.Aborted ->
                                     log.error Range.range0 "587" "[Adaptify]   could not parse (aborted) %s" (relativePath file)

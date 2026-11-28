@@ -138,3 +138,39 @@ module ToolTests =
             Assert.Ignore("Windows-only")
 
         test netFrameworkProj
+
+    module private Build =
+
+        /// Builds the project, with the Adaptify.MSBuild built here, and returns the build's output lines.
+        let run (projectPath: string) =
+            Path.GetDirectoryName projectPath |> Directory.lock (fun () ->
+                Process.run false None "dotnet" $"build \"{projectPath}\" -c {config} -v:n -nr:false"
+            )
+
+        let generates (output: seq<string>) =
+            output |> Seq.exists (fun line -> line.Contains "[Adaptify]   gen ")
+
+    let private currentProj =
+        match netRuntime with
+        | 8 -> net8Proj
+        | 9 -> net9Proj
+        | _ -> net10Proj
+
+    let private intermediate (file: string) =
+        Path.Combine(Path.GetDirectoryName currentProj, "obj", config, $"net{netRuntime}.0", file)
+
+    [<Test>]
+    let ``[Adaptify.MSBuild] A file taken from the cache stays in the cache``() =
+        Build.run currentProj |> ignore
+        Assert.That(intermediate "Model.g.fs", Does.Exist)
+        Build.run currentProj |> Build.generates |> should be False
+        Build.run currentProj |> Build.generates |> should be False
+
+    [<Test>]
+    let ``[Adaptify.MSBuild] An unchanged output is not written again``() =
+        Build.run currentProj |> ignore
+        let output = intermediate "Model.g.fs"
+        let written = File.GetLastWriteTimeUtc output
+        File.Delete(intermediate ".adaptifycache") // so the next build generates every file again
+        Build.run currentProj |> Build.generates |> should be True
+        File.GetLastWriteTimeUtc output |> should equal written
