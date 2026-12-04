@@ -62,43 +62,47 @@ module ToolTests =
             let files = Directory.EnumerateFiles(directory, "*.g.fs", SearchOption.TopDirectoryOnly)
             for f in files do File.deleteSafe f
 
-        let lock (action: unit -> 'T) (projectDirectory: string) =
-            let lockFile = Path.Combine(projectDirectory, "test.lock")
-
-            let mutable stream : FileStream = null
-            while isNull stream do
-                try
-                    let s = new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
-                    stream <- s
-                with _ ->
-                    printfn $"Waiting to lock '{lockFile}..."
-                    Thread.Sleep 400
-
-            try
-                action()
-            finally
-                stream.Close()
-                File.deleteSafe lockFile
-
     module private Adaptify =
 
         let run (projectPath: string) =
             let projectDirectory = Path.GetDirectoryName(projectPath)
 
-            projectDirectory |> Directory.lock (fun () ->
-                // Ionide is really picky about the .NET SDK version, so we have to put an appropriate global.json
-                // next to the project file before trying to load it....
-                let globalJson = Path.Combine(projectDirectory, "global.json")
+            // Ionide is really picky about the .NET SDK version, so we have to put an appropriate global.json
+            // next to the project file before trying to load it....
+            let globalJson = Path.Combine(projectDirectory, "global.json")
 
-                try
-                    File.WriteAllLines(globalJson, [| globalJsonData |])
-                    Process.run true None "dotnet" $"{adaptifyPath} --lenses --local --verbose --force \"{projectPath}\"" |> ignore
-                finally
-                    File.deleteSafe globalJson
-            )
+            try
+                File.WriteAllLines(globalJson, [| globalJsonData |])
+                Process.run true None "dotnet" $"{adaptifyPath} --lenses --local --verbose --force \"{projectPath}\"" |> ignore
+            finally
+                File.deleteSafe globalJson
+
+    // The tests are run once per target framework, in parallel processes. All of them build the same example
+    // projects, which share the referenced Library project and the output folder, so only one test may run at
+    // a time. The lock file is never deleted: deleting it would let two waiting processes lock different files.
+    let private lockFile =
+        Path.Combine(__SOURCE_DIRECTORY__, "..", "..", "bin", "tests.lock")
+
+    let mutable private lockStream : FileStream = null
+
+    [<TearDown>]
+    let TearDown() =
+        if not (isNull lockStream) then
+            lockStream.Dispose()
+            lockStream <- null
 
     [<SetUp>]
     let Setup() =
+        let mutable waiting = false
+        while isNull lockStream do
+            try
+                lockStream <- new FileStream(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+            with :? IOException ->
+                if not waiting then
+                    waiting <- true
+                    printfn $"Waiting to lock '{lockFile}'..."
+                Thread.Sleep 400
+
         Assert.That(net8Proj, Does.Exist)
         Assert.That(net9Proj, Does.Exist)
         Assert.That(net10Proj, Does.Exist)
@@ -143,9 +147,7 @@ module ToolTests =
 
         /// Builds the project, with the Adaptify.MSBuild built here, and returns the build's output lines.
         let run (args: string) (projectPath: string) =
-            Path.GetDirectoryName projectPath |> Directory.lock (fun () ->
-                Process.run false None "dotnet" $"build \"{projectPath}\" -c {config} -v:n -nr:false {args}"
-            )
+            Process.run false None "dotnet" $"build \"{projectPath}\" -c {config} -v:n -nr:false {args}"
 
         let generates (output: seq<string>) =
             output |> Seq.exists (fun line -> line.Contains "[Adaptify]   gen ")
