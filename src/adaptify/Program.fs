@@ -12,58 +12,68 @@ open Microsoft.Build.Evaluation
 open Microsoft.Build.Execution
 
 module ProjectInfo =
+    open System.Runtime.CompilerServices
     open Ionide.ProjInfo
 
-    let private cases = FSharpType.GetUnionCases(typeof<LoadedProject>, true)
-    let private standard = cases |> Array.find (fun c -> c.Name = "StandardProject")
-    let private readTag = FSharpValue.PreComputeUnionTagReader(typeof<LoadedProject>, true)
-    let private readStandard = FSharpValue.PreComputeUnionReader(standard, true)
+    // The MSBuild assemblies are not shipped with the tool, Init.init makes them resolve to the ones of the
+    // .NET SDK in use. Everything touching MSBuild types therefore lives in here and must not be inlined into
+    // code running before Init.init.
+    module private MSBuild =
 
-    let tryOfProject additionalMSBuildProps (file : string) =
-        let projDir = Path.GetDirectoryName file
-        let dotnet = Ionide.ProjInfo.Paths.dotnetRoot.Value
-        let path = Init.init (DirectoryInfo projDir) dotnet
+        let private cases = lazy (FSharpType.GetUnionCases(typeof<LoadedProject>, true))
+        let private standard = lazy (cases.Value |> Array.find (fun c -> c.Name = "StandardProject"))
+        let private readTag = lazy (FSharpValue.PreComputeUnionTagReader(typeof<LoadedProject>, true))
+        let private readStandard = lazy (FSharpValue.PreComputeUnionReader(standard.Value, true))
 
-        use projectCollection =
-            new ProjectCollection(
-                Map.ofList <| ["GenerateDomainTypes", "false"] @ additionalMSBuildProps
-            )
+        [<MethodImpl(MethodImplOptions.NoInlining)>]
+        let load additionalMSBuildProps (file : string) =
+            let projDir = Path.GetDirectoryName file
 
-        let result = Ionide.ProjInfo.ProjectLoader.loadProject file BinaryLogGeneration.Off projectCollection
+            use projectCollection =
+                new ProjectCollection(
+                    Map.ofList <| ["GenerateDomainTypes", "false"] @ additionalMSBuildProps
+                )
 
-        match result with
-        | Result.Ok loaded ->
-            match ProjectLoader.getLoadedProjectInfo (Path.GetFullPath file) [] loaded with
-            | Result.Ok (ProjectLoader.LoadedProjectInfo.StandardProjectInfo info) ->
-                let isNewStyle =
-                    info.ProjectSdkInfo.TargetFrameworks |> List.exists (fun f -> f.StartsWith "netframework")  |> not
+            let result = Ionide.ProjInfo.ProjectLoader.loadProject file BinaryLogGeneration.Off projectCollection
 
-                let t = readTag loaded
-                if t = standard.Tag then
-                    let p = readStandard(loaded).[0] :?> ProjectInstance
+            match result with
+            | Result.Ok loaded ->
+                match ProjectLoader.getLoadedProjectInfo (Path.GetFullPath file) [] loaded with
+                | Result.Ok (ProjectLoader.LoadedProjectInfo.StandardProjectInfo info) ->
+                    let isNewStyle =
+                        info.ProjectSdkInfo.TargetFrameworks |> List.exists (fun f -> f.StartsWith "netframework")  |> not
 
-                    let fscArgs = ProjectLoader.getFscArgs p |> Seq.toList
+                    let t = readTag.Value loaded
+                    if t = standard.Value.Tag then
+                        let p = readStandard.Value(loaded).[0] :?> ProjectInstance
 
-                    let projs = 
-                        info.ReferencedProjects |> List.map (fun p ->
-                            let path = Path.Combine(projDir, p.RelativePath.Replace('\\', Path.DirectorySeparatorChar), p.ProjectFileName) |> Path.GetFullPath
-                            (Some p.TargetFramework, path)   
-                        )
+                        let fscArgs = ProjectLoader.getFscArgs p |> Seq.toList
 
-                    Ok (ProjectInfo.ofFscArgs isNewStyle file projs fscArgs)
+                        let projs =
+                            info.ReferencedProjects |> List.map (fun p ->
+                                let path = Path.Combine(projDir, p.RelativePath.Replace('\\', Path.DirectorySeparatorChar), p.ProjectFileName) |> Path.GetFullPath
+                                (Some p.TargetFramework, path)
+                            )
 
-                else
-                    Error ["Unexpected tag of Ionide union type."]
+                        Ok (ProjectInfo.ofFscArgs isNewStyle file projs fscArgs)
 
-            | Result.Ok _ ->
-                Error ["Only standard projects are supported."]
+                    else
+                        Error ["Unexpected tag of Ionide union type."]
+
+                | Result.Ok _ ->
+                    Error ["Only standard projects are supported."]
+
+                | Result.Error e ->
+                    Error [e]
 
             | Result.Error e ->
                 Error [e]
 
-        | Result.Error e ->
-            Error [e]
-
+    let tryOfProject additionalMSBuildProps (file : string) =
+        let projDir = Path.GetDirectoryName file
+        let dotnet = Ionide.ProjInfo.Paths.dotnetRoot.Value
+        Init.init (DirectoryInfo projDir) dotnet |> ignore
+        MSBuild.load additionalMSBuildProps file
 
 let md5 = System.Security.Cryptography.MD5.Create()
 let inline hash (str : string) = 

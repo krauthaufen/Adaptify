@@ -4,3 +4,5 @@ group Compiler
     FSharp.Core
     DotNet.Glob
     Ionide.ProjInfo
+    Microsoft.Build
+    Microsoft.Build.Framework
