@@ -1,3 +1,9 @@
+### 1.3.8
+- [MSBuild] A project with model types is no longer rebuilt on every other build: files taken from the cache keep their cache entry
+- A changed project, or a changed model file before it, regenerates a cached file
+- An unchanged `.g.fs` is not written again and keeps its time
+- The project hash covers defines, target and flags (every project regenerates once)
+
 ### 1.3.7
 - [adaptify] Added .NET 10 support
 
