@@ -252,6 +252,8 @@ module ProjectInfo =
             | DebugType.Portable -> "portable"
         )
 
+        // without this the writer's last buffer, which holds the defines, is not part of the hash
+        w.Flush()
         let data = ms.ToArray()
         let md5 = System.Security.Cryptography.MD5.Create()
         let hash = md5.ComputeHash(data)
