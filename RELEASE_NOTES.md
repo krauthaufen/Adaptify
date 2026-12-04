@@ -3,6 +3,7 @@
 - A changed project, or a changed model file before it, regenerates a cached file
 - An unchanged `.g.fs` is not written again and keeps its time
 - The project hash covers defines, target and flags (every project regenerates once)
+- [adaptify] The tool loads the SDK's own MSBuild instead of shipping one: it works with .NET SDK 10.0.404 again
 
 ### 1.3.7
 - [adaptify] Added .NET 10 support
